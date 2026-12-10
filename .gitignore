@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+backend/data/
+backend/tally_bot.log
+build/
+release/

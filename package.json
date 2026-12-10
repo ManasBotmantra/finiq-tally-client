@@ -1,0 +1,51 @@
+{
+  "name": "bm-agents-tally-client",
+  "private": true,
+  "scripts": {
+    "setup": "npm --prefix frontend install && python -m venv backend/.venv && backend\\.venv\\Scripts\\python -m pip install -r backend/requirements.txt",
+    "dev": "concurrently -n api,ui -c blue,green \"npm run dev:api\" \"npm run dev:ui\"",
+    "dev:api": "backend\\.venv\\Scripts\\python backend/server.py",
+    "dev:ui": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "build:backend": "backend\\.venv\\Scripts\\python -m PyInstaller --noconfirm --onedir --name tally-backend --console --collect-submodules uvicorn --hidden-import main --hidden-import local_api --distpath build/py --workpath build/pywork --specpath build backend/server.py",
+    "app": "electron .",
+    "dist": "npm run build && npm run build:backend && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "version": "0.1.0",
+  "description": "BM Agents Tally client",
+  "author": "BotMantra",
+  "main": "electron/main.js",
+  "build": {
+    "appId": "com.botmantra.agents.tally",
+    "productName": "BM Agents",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "build/py/tally-backend",
+        "to": "backend"
+      },
+      {
+        "from": "frontend/dist",
+        "to": "static"
+      }
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "electron/icon.png",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "BM-Agents-${version}.exe"
+    }
+  }
+}

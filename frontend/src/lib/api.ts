@@ -1,0 +1,89 @@
+// All calls go to /api (proxied to the local Python service in dev).
+
+export type DatasetKey = 'ledger_master' | 'bank_statement_history' | 'purchase_history_ledger';
+
+export interface DatasetStatus {
+  title: string;
+  fetched_at: string | null;
+  count: number | null;
+  last_error: string | null;
+  last_error_at: string | null;
+}
+
+export type DatasetMap = Record<DatasetKey, DatasetStatus>;
+
+export interface ConnectResult {
+  connected: boolean;
+  tally_endpoint: string;
+  companies: string[];
+  message: string;
+}
+
+export interface FetchResult {
+  company_name: string;
+  results: Record<string, { ok: boolean; error?: string }>;
+  datasets: DatasetMap;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    throw new Error('Local service is not running. Start it with "npm run dev" and retry.');
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail || body?.error_message || `Request failed (${res.status})`);
+  }
+  return res.json() as Promise<T>;
+}
+
+const post = (body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+export const connectTally = (host?: string, port?: number) =>
+  request<ConnectResult>('/api/connect', post({ host: host || 'localhost', port: port || null }));
+
+export const getStatus = (company: string) =>
+  request<{ company_name: string; datasets: DatasetMap }>(
+    `/api/status?company_name=${encodeURIComponent(company)}`
+  );
+
+/** Fetch the given datasets (default: all) from Tally, sequentially on the server. */
+export const fetchDatasets = (endpoint: string, company: string, datasets?: DatasetKey[]) =>
+  request<FetchResult>(
+    '/api/fetch',
+    post({ tally_endpoint: endpoint, company_name: company, datasets: datasets ?? null })
+  );
+
+export async function downloadZip(company: string, datasets?: string[]): Promise<void> {
+  const res = await fetch(`/api/export?company_name=${encodeURIComponent(company)}${datasets ? `&datasets=${encodeURIComponent(datasets.join(","))}` : ""}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail || 'Export failed');
+  }
+  const cd = res.headers.get('Content-Disposition') ?? '';
+  const name = /filename="?([^"]+)"?/.exec(cd)?.[1] ?? 'tally-export.zip';
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function getDatasetText(company: string, key: DatasetKey): Promise<string> {
+  const res = await fetch(
+    `/api/dataset?company_name=${encodeURIComponent(company)}&key=${encodeURIComponent(key)}`
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail || 'Could not load data');
+  }
+  // Re-indent so it is readable even if the file on disk is compact.
+  return JSON.stringify(await res.json(), null, 2);
+}

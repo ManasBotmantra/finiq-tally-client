@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Theme tokens copied from finiq-fe so cosmetic changes carry over 1:1. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-btn-primary: var(--btn-primary);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+:root {
+  --radius: 0.65rem;
+  --background: #f7f7f7;
+  --foreground: oklch(0.141 0.005 285.823);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.141 0.005 285.823);
+  --primary: #4b4e50;
+  --btn-primary: #f79524;
+  --muted: oklch(0.967 0.001 286.375);
+  --muted-foreground: oklch(0.552 0.016 285.938);
+  --accent: oklch(0.967 0.001 286.375);
+  --border: oklch(0.92 0.004 286.32);
+  --input: oklch(0.92 0.004 286.32);
+  --sidebar: #edeeef;
+  --sidebar-foreground: oklch(0.141 0.005 285.823);
+  --sidebar-accent: oklch(0.967 0.001 286.375);
+  --sidebar-border: oklch(0.92 0.004 286.32);
+  --success: #92d050;
+  --danger: #ff5050;
+}
+
+.dark {
+  --background: #0c0a08;
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.2 0.006 60);
+  --card-foreground: oklch(0.985 0 0);
+  --primary: #b0b0b1;
+  --btn-primary: #f79524;
+  --muted: oklch(0.274 0.006 286.033);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --accent: oklch(0.274 0.006 286.033);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --sidebar: oklch(0.21 0.006 285.885);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.26 0.07 290);
+  --sidebar-border: oklch(1 0 0 / 10%);
+}
+
+/* Scale the whole UI down ~9% (everything is rem-based) to match the BM Agents site density. */
+html {
+  font-size: 91%;
+}
+
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground antialiased; font-family: system-ui, "Segoe UI", sans-serif; }
+}
+
+/* ---- Design language: warm dark canvas with floating rounded panels ---- */
+.app-bg {
+  background-color: #0c0a08;
+  background-image:
+    radial-gradient(ellipse 70% 55% at 0% 0%, rgba(247, 149, 36, 0.20), transparent 70%),
+    radial-gradient(ellipse 50% 40% at 100% 100%, rgba(247, 149, 36, 0.06), transparent 70%);
+  background-attachment: fixed;
+}
+
+/* In the components layer so utility classes (border-*, bg-*) can override them. */
+@layer components {
+  .panel {
+    background-color: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 1.25rem;
+    backdrop-filter: blur(6px);
+  }
+
+  .panel-inner {
+    background-color: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 1.25rem;
+  }
+}
+
+.section-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+/* Hide the scrollbar but keep scrolling (wheel/touch/keys) for when content doesn't fit. */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
