@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Loader2, Plug, Unplug } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 
 export type TallyConnState = 'connected' | 'connecting' | 'disconnected';
 
@@ -12,96 +19,90 @@ interface Props {
 }
 
 const DOT: Record<TallyConnState, string> = {
-  connected: 'bg-success',
+  connected: 'bg-success pulse-ring',
   connecting: 'bg-amber-400 animate-pulse',
   disconnected: 'bg-danger',
 };
 
-// Profile-style button: "T" avatar with a status dot (green online, red offline).
-// Clicking it opens a small menu with Connect or Disconnect.
-export default function TallyStatus({ state, endpoint, onConnect, onDisconnect }: Props) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+const BADGE: Record<TallyConnState, string> = {
+  connected: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300',
+  connecting: 'border-amber-400/40 bg-amber-500/15 text-amber-300',
+  disconnected: 'border-red-400/40 bg-red-500/15 text-red-300',
+};
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+const card = 'rounded-2xl border border-white/10 bg-popover shadow-[0_12px_32px_-10px_rgba(0,0,0,0.7)]';
 
-  const label =
-    state === 'connected' ? 'Online' : state === 'connecting' ? 'Connecting…' : 'Not connected';
+// Two floating cards: who/what you're connected to, then the actions.
+export default function TallyStatus({
+  state,
+  endpoint,
+  onConnect,
+  onDisconnect,
+}: Props) {
+  const label = state === 'connected' ? 'Online' : state === 'connecting' ? 'Connecting…' : 'Offline';
 
   return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        title={`Tally: ${label}`}
-        aria-label={`Tally: ${label}`}
-        className="flex items-center gap-2 rounded-full bg-white/5 py-1 pl-1 pr-3 text-sm font-medium hover:bg-white/10"
-      >
-        <span className="relative flex size-9 items-center justify-center rounded-full bg-white text-sm font-semibold text-black">
-          T
-          <span
-            className={cn(
-              'absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full border-2 border-[#1a1714]',
-              DOT[state]
-            )}
-          />
-        </span>
-        Tally
-        <ChevronDown className="size-4 text-muted-foreground" />
-      </button>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="secondary"
+          aria-label={`Tally: ${label}`}
+          className="h-11 rounded-full py-1 pl-1 pr-3 hover:bg-white/10 data-[state=open]:bg-white/10"
+        >
+          <span className="relative flex size-9 items-center justify-center rounded-full bg-white text-sm font-semibold text-black">
+            T
+            <span className={cn('absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full border-2 border-[#1a1714]', DOT[state])} />
+          </span>
+          Tally
+          <ChevronDown className="text-muted-foreground transition-transform duration-300 [[data-state=open]_&]:rotate-180" />
+        </Button>
+      </DropdownMenuTrigger>
 
-      {open && (
-        <div className="absolute right-0 top-14 z-40 w-64 rounded-xl border border-white/10 bg-[#1a1714] p-1 text-left shadow-xl">
-          <div className="px-3 py-2">
-            <p className="text-sm font-medium">Tally</p>
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span className={cn('size-2 rounded-full', DOT[state])} />
-              {label}
-              {state === 'connected' && endpoint ? ` · ${endpoint}` : ''}
+      <DropdownMenuContent
+        align="end"
+        sideOffset={10}
+        className="flex w-72 flex-col gap-2 border-0 bg-transparent p-0 shadow-none"
+      >
+        <div className={cn(card, 'flex items-center gap-3 p-2.5 pr-3')}>
+          <span className="relative flex size-11 shrink-0 items-center justify-center rounded-full bg-white text-base font-semibold text-black">
+            T
+            <span className={cn('absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full border-2 border-popover', DOT[state])} />
+          </span>
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="font-semibold">Tally</p>
+            <p className="truncate text-sm text-muted-foreground">
+              {state === 'connected' && endpoint ? endpoint : 'Not connected'}
             </p>
           </div>
-          <div className="my-1 border-t border-border" />
-          {state === 'connected' ? (
-            <button
-              onClick={() => {
-                setOpen(false);
-                onDisconnect();
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-            >
-              <Unplug className="size-4" />
-              Disconnect
-            </button>
-          ) : (
-            <button
-              disabled={state === 'connecting'}
-              onClick={() => {
-                setOpen(false);
-                onConnect();
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent disabled:opacity-60"
-            >
-              {state === 'connecting' ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Plug className="size-4" />
-              )}
-              Connect
-            </button>
-          )}
+          <Badge variant="outline" className={cn('rounded-md px-2 py-0.5 text-xs font-semibold', BADGE[state])}>
+            {label}
+          </Badge>
         </div>
-      )}
-    </div>
+
+        <div className={cn(card, 'p-1.5')}>
+          <div className="flex items-center justify-between py-0.5 pl-2.5">
+            <span className="text-sm text-muted-foreground">
+              {state === 'connected' ? 'Data stays on this machine' : 'Tally must be open'}
+            </span>
+            {state === 'connected' ? (
+              <DropdownMenuItem
+                onSelect={onDisconnect}
+                className="h-9 cursor-pointer gap-2 rounded-lg border border-white/15 px-3.5 font-medium focus:bg-white/[0.07]"
+              >
+                <Unplug /> Disconnect
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem
+                disabled={state === 'connecting'}
+                onSelect={onConnect}
+                className="h-9 cursor-pointer gap-2 rounded-lg border border-white/15 px-3.5 font-medium focus:bg-white/[0.07]"
+              >
+                {state === 'connecting' ? <Loader2 className="animate-spin" /> : <Plug />} Connect
+              </DropdownMenuItem>
+            )}
+          </div>
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

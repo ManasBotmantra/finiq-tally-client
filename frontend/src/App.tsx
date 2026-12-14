@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   BookOpen,
+  Building2,
   Download,
   History,
   Loader2,
@@ -8,6 +9,12 @@ import {
   RefreshCw,
   Clock,
 } from 'lucide-react';
+import { toast } from 'sonner';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
+import { Skeleton } from '@/components/ui/skeleton';
 import ExportDialog from '@/components/export-dialog';
 import PeriodDialog from '@/components/period-dialog';
 import ViewDialog from '@/components/view-dialog';
@@ -22,9 +29,10 @@ import {
   getStatus,
   type DatasetKey,
   type DateRange,
+  type DateSelection,
   type DatasetMap,
 } from '@/lib/api';
-import { cn, formatDateTime } from '@/lib/utils';
+import { formatDateTime } from '@/lib/utils';
 import logoWhite from '@/assets/logo_white.png';
 import logo from '@/assets/logo.png';
 
@@ -57,7 +65,14 @@ const RANGE_LABEL: Record<DateRange, string> = {
   '3m': 'Last 3 months',
   '6m': 'Last 6 months',
   '1y': 'Last 1 year',
+  custom: 'Custom range',
 };
+
+const fmtDay = (iso: string) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
+
+const periodLabel = (p: { range: DateRange; from: string; to: string }) =>
+  p.range === 'custom' ? `${fmtDay(p.from)} – ${fmtDay(p.to)}` : RANGE_LABEL[p.range];
 
 const LAST_COMPANY_KEY = 'tallyClient:lastCompany';
 
@@ -91,6 +106,7 @@ export default function App() {
   const [showManual, setShowManual] = useState(false);
   const [host, setHost] = useState('localhost');
   const [port, setPort] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const endpoint = conn.state === 'connected' ? conn.endpoint : '';
 
@@ -106,12 +122,13 @@ export default function App() {
   }, [company]);
 
   const runFetch = useCallback(
-    async (ep: string, name: string, keys: DatasetKey[] = ALL_KEYS, range?: DateRange) => {
+    async (ep: string, name: string, keys: DatasetKey[] = ALL_KEYS, range?: DateSelection) => {
     setFetchingKeys(keys);
     setNotice(null);
     try {
       const r = await fetchDatasets(ep, name, keys, range);
       setDatasets(r.datasets);
+      toast.success('Fetched from Tally');
       if (r.company_name !== name) setCompany(r.company_name);
     } catch (e) {
       setNotice((e as Error).message);
@@ -121,10 +138,11 @@ export default function App() {
   },
   []);
 
-  // Every manual Refresh asks for a date range first.
+  // Only the history cards need a date range; Ledger Master fetches straight away.
   const requestFetch = useCallback(
     (ep: string, name: string, keys: DatasetKey[] = ALL_KEYS) => {
-      setPendingFetch({ ep, name, keys });
+      if (keys.some((k) => DATED_KEYS.includes(k))) setPendingFetch({ ep, name, keys });
+      else runFetch(ep, name, keys);
     },
     [runFetch]
   );
@@ -161,9 +179,11 @@ export default function App() {
         message: r.message,
       });
       const saved = localStorage.getItem(LAST_COMPANY_KEY);
+      // One company: select it. Several: reuse the last one if it is still open, else ask.
       const pick =
         r.companies.length === 1 ? r.companies[0] : r.companies.includes(saved ?? '') ? saved! : '';
       if (pick) selectCompany(pick, r.tally_endpoint);
+      else setCompany('');
     } catch (e) {
       setConn({ state: 'error', message: (e as Error).message });
     }
@@ -181,7 +201,10 @@ export default function App() {
         companies: r.companies,
         message: r.message,
       });
-      if (company && !r.companies.includes(company)) {
+      const gone = !!company && !r.companies.includes(company);
+      if (r.companies.length === 1 && (gone || !company)) {
+        selectCompany(r.companies[0], r.tally_endpoint);
+      } else if (gone) {
         setCompany('');
         localStorage.removeItem(LAST_COMPANY_KEY);
         setNotice(`"${company}" is no longer open in Tally. Pick another company.`);
@@ -204,6 +227,7 @@ export default function App() {
     try {
       await downloadZip(company, keys);
       setExportOpen(false);
+      toast.success('ZIP exported');
     } catch (e) {
       setNotice((e as Error).message);
     } finally {
@@ -251,23 +275,26 @@ export default function App() {
   }, [datasets, pageKeys]);
 
   const manualInputs = showManual && (
-    <div className="mt-2 flex items-center justify-center gap-2">
-      <input
+    <div className="mt-3 flex items-center justify-center gap-2 animate-in fade-in slide-in-from-top-1 duration-300">
+      <Input
         value={host}
         onChange={(e) => setHost(e.target.value)}
         placeholder="localhost"
-        className="w-44 rounded-md border border-input bg-card px-2 py-1.5 text-sm"
+        aria-label="Tally host"
+        className="h-10 w-44 bg-white/5"
       />
-      <input
+      <Input
         value={port}
         onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))}
         placeholder="auto (9000, 9001)"
-        className="w-40 rounded-md border border-input bg-card px-2 py-1.5 text-sm"
+        aria-label="Tally port"
+        className="h-10 w-44 bg-white/5"
       />
     </div>
   );
 
   const connected = conn.state === 'connected';
+  const canExport = !!company && anyFetched && !fetching;
   const tallyStatus = (
     <TallyStatus
       state={conn.state === 'connected' ? 'connected' : conn.state === 'connecting' ? 'connecting' : 'disconnected'}
@@ -276,38 +303,36 @@ export default function App() {
       onDisconnect={handleDisconnect}
     />
   );
-  const canExport = !!company && anyFetched && !fetching;
 
   if (!connected) {
     return (
       <div className="app-bg relative flex h-screen flex-col items-center justify-center gap-6 px-6 text-center">
         <div className="absolute right-6 top-4">{tallyStatus}</div>
-        <img src={logoWhite} alt="BotMantra" className="hidden h-10 dark:block" />
-        <img src={logo} alt="BotMantra" className="h-10 dark:hidden" />
-        <div>
+        <img src={logoWhite} alt="BotMantra" className="rise-in hidden h-10 dark:block" />
+        <img src={logo} alt="BotMantra" className="rise-in h-10 dark:hidden" />
+        <div className="rise-in" style={{ '--i': 1 } as React.CSSProperties}>
           <h1 className="text-3xl font-bold">Hello</h1>
           <p className="mt-1 text-xl text-muted-foreground">{getGreeting()}</p>
         </div>
-        <button
+        <Button
+          size="lg"
           onClick={handleConnect}
           disabled={conn.state === 'connecting'}
-          className="inline-flex items-center gap-2 rounded-md bg-btn-primary px-6 py-3 text-base font-medium text-black hover:opacity-90 disabled:opacity-60"
+          className="rise-in h-12 rounded-xl px-7 text-base font-semibold active:scale-[0.97]"
+          style={{ '--i': 2 } as React.CSSProperties}
         >
-          {conn.state === 'connecting' ? (
-            <Loader2 className="size-5 animate-spin" />
-          ) : (
-            <Plug className="size-5" />
-          )}
+          {conn.state === 'connecting' ? <Loader2 className="animate-spin" /> : <Plug />}
           {conn.state === 'connecting' ? 'Connecting…' : 'Connect to Tally'}
-        </button>
-        {conn.state === 'error' && <p className="max-w-md text-sm text-red-400">{conn.message}</p>}
-        <div className="text-sm">
-          <button
-            onClick={() => setShowManual((v) => !v)}
-            className="text-xs text-muted-foreground underline underline-offset-2"
-          >
+        </Button>
+        {conn.state === 'error' && (
+          <Alert variant="destructive" className="max-w-md animate-in fade-in slide-in-from-bottom-1 text-left duration-300">
+            <AlertDescription>{conn.message}</AlertDescription>
+          </Alert>
+        )}
+        <div className="rise-in text-sm" style={{ '--i': 3 } as React.CSSProperties}>
+          <Button variant="link" size="sm" onClick={() => setShowManual((v) => !v)} className="text-xs text-muted-foreground">
             {showManual ? 'Hide' : 'Tally on another machine or port?'}
-          </button>
+          </Button>
           {manualInputs}
         </div>
       </div>
@@ -332,82 +357,115 @@ export default function App() {
               options={conn.companies}
               disabled={fetching || refreshing}
               onChange={(name) => selectCompany(name, endpoint)}
+              open={pickerOpen}
+              onOpenChange={setPickerOpen}
             />
 
-            {/* Refresh: re-reads the company list only. */}
-            <button
+            <Button
+              variant="secondary"
               onClick={refreshCompanies}
               disabled={refreshing || fetching}
               title="Reload the list of companies open in Tally"
-              className="inline-flex h-11 items-center gap-2 rounded-2xl bg-white/[0.07] px-5 text-sm font-medium hover:bg-white/[0.12] disabled:opacity-50"
+              className="h-11 rounded-xl px-5"
             >
-              <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
+              <RefreshCw className={refreshing ? 'animate-spin' : ''} />
               Refresh
-            </button>
+            </Button>
 
-            <button
+            <Button
               onClick={() => setExportOpen(true)}
               disabled={!canExport || exporting}
-              className="ml-auto inline-flex h-11 items-center gap-2 rounded-2xl bg-btn-primary px-5 text-sm font-semibold text-black hover:opacity-90 disabled:opacity-50"
+              className="ml-auto h-11 rounded-xl px-5 font-semibold active:scale-[0.97]"
             >
-              {exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+              {exporting ? <Loader2 className="animate-spin" /> : <Download />}
               Export ZIP
-            </button>
+            </Button>
           </div>
 
           {/* Connection message */}
-          <div className="text-sm">
-            {notice && <p className="text-red-400">{notice}</p>}
-          </div>
+          {notice && (
+            <Alert variant="destructive" className="animate-in fade-in slide-in-from-top-1 duration-300">
+              <AlertDescription>{notice}</AlertDescription>
+            </Alert>
+          )}
 
-          {/* Progress */}
-          <section className="panel-inner p-5">
-            <div className="flex items-center justify-between text-sm">
-              <h2 className="section-label flex items-center gap-2">
-                <Plug className="size-4" />
-                Setup Progress
-              </h2>
-              <span className="text-muted-foreground">
-                {done} / {total} sections configured
+          {!company ? (
+            <section className="panel-inner flex flex-col items-center gap-4 px-6 py-14 text-center animate-in fade-in duration-300">
+              <span className="flex size-12 items-center justify-center rounded-xl border border-primary/30 bg-primary/10 text-primary">
+                <Building2 className="size-6" />
               </span>
-            </div>
-            <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-success transition-all"
-                style={{ width: `${(done / total) * 100}%` }}
+              <div>
+                <h2 className="text-lg font-semibold">Select a company first</h2>
+                <p className="mt-1 max-w-md text-sm text-muted-foreground">
+                  {conn.companies.length
+                    ? `${conn.companies.length} companies are open in Tally. Choose one to see and fetch its data.`
+                    : 'No company is open in Tally. Open one in Tally, then click Refresh.'}
+                </p>
+              </div>
+              {conn.companies.length > 0 && (
+                <Button
+                  onClick={() => setPickerOpen(true)}
+                  disabled={refreshing}
+                  className="h-11 rounded-xl px-5 font-semibold active:scale-[0.97]"
+                >
+                  <Building2 />
+                  Choose company
+                </Button>
+              )}
+            </section>
+          ) : (
+            <>
+            {/* Progress */}
+            <section className="panel-inner p-5">
+              <div className="flex items-center justify-between text-sm">
+                <h2 className="section-label flex items-center gap-2">
+                  <Plug className="size-4" />
+                  Setup Progress
+                </h2>
+                <span className="text-muted-foreground">
+                  {done} / {total} sections configured
+                </span>
+              </div>
+              <Progress
+                value={(done / total) * 100}
+                className="mt-3 h-2 bg-white/10 [&>div]:bg-success [&>div]:duration-700 [&>div]:ease-out"
               />
-            </div>
-            <div className="mt-3 flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
-              <Clock className="size-3.5" />
-              Last activity: {lastActivity ? formatDateTime(lastActivity) : '—'}
-            </div>
-          </section>
+              <div className="mt-3 flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
+                <Clock className="size-3.5" />
+                Last activity: {lastActivity ? formatDateTime(lastActivity) : '—'}
+              </div>
+            </section>
 
-          {/* Cards */}
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {pageKeys.map((key) => {
-              const meta = CARD_META[key];
-              const d = datasets?.[key];
-              return (
-                <DatasetCard
-                  key={key}
-                  icon={meta.icon}
-                  title={meta.title}
-                  state={cardState(key)}
-                  fetchedAt={d?.fetched_at}
-                  count={d?.count}
-                  countLabel={meta.countLabel}
-                  period={d?.period ? RANGE_LABEL[d.period.range] : undefined}
-                  error={d?.last_error}
-                  onView={() => setViewing(key)}
-                  viewDisabled={!d?.fetched_at}
-                  onRefresh={() => requestFetch(endpoint, company, [key])}
-                  refreshing={fetchingKeys.includes(key)}
-                  refreshDisabled={!company || fetching || refreshing}
-                />
-              );
-            })}
-          </div>
+            {/* Cards */}
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {company && datasets === null
+                ? pageKeys.map((k) => <Skeleton key={k} className="h-48 rounded-[1.25rem]" />)
+                : pageKeys.map((key, idx) => {
+                const meta = CARD_META[key];
+                const d = datasets?.[key];
+                return (
+                  <DatasetCard
+                    key={key}
+                    index={idx}
+                    icon={meta.icon}
+                    title={meta.title}
+                    state={cardState(key)}
+                    fetchedAt={d?.fetched_at}
+                    count={d?.count}
+                    countLabel={meta.countLabel}
+                    period={d?.period ? periodLabel(d.period) : undefined}
+                    error={d?.last_error}
+                    onView={() => setViewing(key)}
+                    viewDisabled={!d?.fetched_at}
+                    onRefresh={() => requestFetch(endpoint, company, [key])}
+                    refreshing={fetchingKeys.includes(key)}
+                    refreshDisabled={!company || fetching || refreshing}
+                  />
+                );
+              })}
+            </div>
+            </>
+          )}
         </main>
       </div>
       {pendingFetch && (

@@ -61,6 +61,18 @@ def date_window(range_key: str, today: date | None = None) -> tuple[str, str]:
     return start.isoformat(), end.isoformat()
 
 
+def validate_custom_window(date_from: str | None, date_to: str | None) -> tuple[str, str]:
+    """Both ISO dates (inclusive), from <= to."""
+    try:
+        start = date.fromisoformat(date_from or "")
+        end = date.fromisoformat(date_to or "")
+    except ValueError:
+        raise ValueError("Enter both dates as YYYY-MM-DD.") from None
+    if start > end:
+        raise ValueError("The start date must be on or before the end date.")
+    return start.isoformat(), end.isoformat()
+
+
 def _tally_date(iso: str) -> str:
     return datetime.strptime(iso, "%Y-%m-%d").strftime("%Y%m%d")
 
@@ -84,6 +96,8 @@ def fetch_dataset_xml(
     company_name: str,
     key: str,
     date_range: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
 ) -> tuple[bytes, str, int, dict]:
     """
     Fetch one dataset. Returns (xml_bytes, resolved_company, item_count, period)
@@ -94,9 +108,12 @@ def fetch_dataset_xml(
     period: dict = {}
 
     if key in DATED_DATASETS:
-        if date_range not in DATE_RANGES:
-            raise ValueError("Choose a date range: 1 month, 3 months, 6 months or 1 year.")
-        d_from, d_to = date_window(date_range)
+        if date_range == "custom":
+            d_from, d_to = validate_custom_window(date_from, date_to)
+        elif date_range in DATE_RANGES:
+            d_from, d_to = date_window(date_range)
+        else:
+            raise ValueError("Choose a date range: 1 month, 3 months, 6 months, 1 year or custom dates.")
         period = {"range": date_range, "from": d_from, "to": d_to}
 
     # NOTE: Tally handles one request at a time, so these stay sequential.

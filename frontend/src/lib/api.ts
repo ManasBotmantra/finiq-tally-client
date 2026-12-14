@@ -2,7 +2,14 @@
 
 export type DatasetKey = 'ledger_master' | 'bank_statement_history' | 'purchase_history_ledger';
 
-export type DateRange = '1m' | '3m' | '6m' | '1y';
+export type DateRange = '1m' | '3m' | '6m' | '1y' | 'custom';
+
+/** What the date dialog hands back: a preset, or custom ISO dates (inclusive). */
+export interface DateSelection {
+  range: DateRange;
+  from?: string;
+  to?: string;
+}
 
 export interface DatasetStatus {
   title: string;
@@ -61,11 +68,11 @@ export const fetchDatasets = (
   endpoint: string,
   company: string,
   datasets: DatasetKey[] | undefined,
-  dateRange?: DateRange
+  dateRange?: DateSelection
 ) =>
   request<FetchResult>(
     '/api/fetch',
-    post({ tally_endpoint: endpoint, company_name: company, datasets: datasets ?? null, date_range: dateRange ?? null })
+    post({ tally_endpoint: endpoint, company_name: company, datasets: datasets ?? null, date_range: dateRange?.range ?? null, date_from: dateRange?.from ?? null, date_to: dateRange?.to ?? null })
   );
 
 export async function downloadZip(company: string, datasets?: string[]): Promise<void> {

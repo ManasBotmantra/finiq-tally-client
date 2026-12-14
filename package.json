@@ -9,14 +9,14 @@
     "build": "npm --prefix frontend run build",
     "build:backend": "backend\\.venv\\Scripts\\python -m PyInstaller --noconfirm --onedir --name tally-backend --console --collect-submodules uvicorn --hidden-import main --hidden-import local_api --distpath build/py --workpath build/pywork --specpath build backend/server.py",
     "app": "electron .",
-    "dist": "npm run build && npm run build:backend && electron-builder --win portable"
+    "dist": "npm version patch --no-git-tag-version && npm run build && npm run build:backend && electron-builder --win portable"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",
     "electron": "^33.0.0",
     "electron-builder": "^25.1.8"
   },
-  "version": "0.1.0",
+  "version": "0.1.3",
   "description": "BM Agents Tally client",
   "author": "BotMantra",
   "main": "electron/main.js",

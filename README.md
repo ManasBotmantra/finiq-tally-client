@@ -16,6 +16,6 @@ as XML, shows when each was last fetched, and exports them as a ZIP.
 ## Notes
 - Connect tries Tally on 9000 then 9001; use the "another machine or port?" link for others.
 - Card badge: fetched within 7 days = Configured, older = Needs update (`STALE_AFTER_MS` in App.tsx).
-- Bank Statement History and Purchase History Ledger need a date range: every fetch asks for 1 month, 3 months, 6 months or 1 year (`date_window` in `tally_xml.py`).
+- Bank Statement History and Purchase History Ledger need a date range: every fetch asks for 1 month, 3 months, 6 months, 1 year or custom start and end dates (`date_window` and `validate_custom_window` in `tally_xml.py`).
 - Data is stored as Tally's own XML (a `<TALLYDATA>` wrapper around each raw `<ENVELOPE>` response), not converted to JSON.
 - The ZIP contains only the selected `.xml` files, no manifest.

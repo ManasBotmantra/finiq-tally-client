@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -8,6 +9,14 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-ring: var(--ring);
   --color-primary: var(--primary);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
@@ -45,6 +54,14 @@
   --sidebar-border: oklch(0.92 0.004 286.32);
   --success: #92d050;
   --danger: #ff5050;
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.141 0.005 285.823);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.967 0.001 286.375);
+  --secondary-foreground: oklch(0.21 0.006 285.885);
+  --accent-foreground: oklch(0.21 0.006 285.885);
+  --destructive: #ff5050;
+  --ring: #f79524;
 }
 
 .dark {
@@ -63,6 +80,16 @@
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.26 0.07 290);
   --sidebar-border: oklch(1 0 0 / 10%);
+  --popover: oklch(0.19 0.006 60);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: #f79524;
+  --primary-foreground: #1a0f02;
+  --secondary: oklch(1 0 0 / 7%);
+  --secondary-foreground: oklch(0.985 0 0);
+  --accent: oklch(1 0 0 / 9%);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: #ff6b6b;
+  --ring: #f79524;
 }
 
 /* Scale the whole UI down ~9% (everything is rem-based) to match the BM Agents site density. */
@@ -115,4 +142,35 @@ html {
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* ---- Motion: one soft ease-out, used everywhere ---- */
+:root { --ease-out: cubic-bezier(0.22, 1, 0.36, 1); }
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.rise-in { animation: rise-in 0.5s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 70ms); }
+
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(146, 208, 80, 0.55); }
+  100% { box-shadow: 0 0 0 7px rgba(146, 208, 80, 0); }
+}
+.pulse-ring { animation: pulse-ring 2s var(--ease-out) infinite; }
+
+@keyframes sheen {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+.sheen::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent);
+  animation: sheen 1.4s var(--ease-out) infinite;
+}
+
+::selection { background: rgb(247 149 36 / 0.35); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }

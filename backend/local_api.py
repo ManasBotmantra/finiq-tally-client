@@ -29,7 +29,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ledger_master import fetch_companies
-from tally_xml import DATE_RANGES, DATED_DATASETS, fetch_dataset_xml
+from tally_xml import DATE_RANGES, DATED_DATASETS, fetch_dataset_xml, validate_custom_window
 
 router = APIRouter(prefix="/api")
 
@@ -158,6 +158,9 @@ class FetchRequest(BaseModel):
     datasets: list[str] | None = None
     # Required when a dated dataset is requested: "1m" | "3m" | "6m" | "1y".
     date_range: str | None = None
+    # Used when date_range == "custom": ISO dates, inclusive.
+    date_from: str | None = None
+    date_to: str | None = None
 
 
 # --------------------------------------------------------------------------
@@ -218,11 +221,17 @@ def fetch(req: FetchRequest):
     if unknown:
         raise HTTPException(status_code=400, detail=f"Unknown dataset(s): {', '.join(unknown)}")
 
-    if any(k in DATED_DATASETS for k in keys) and req.date_range not in DATE_RANGES:
-        raise HTTPException(
-            status_code=400,
-            detail="Choose a date range: 1m, 3m, 6m or 1y.",
-        )
+    if any(k in DATED_DATASETS for k in keys):
+        if req.date_range == "custom":
+            try:
+                validate_custom_window(req.date_from, req.date_to)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
+        elif req.date_range not in DATE_RANGES:
+            raise HTTPException(
+                status_code=400,
+                detail="Choose a date range: 1m, 3m, 6m, 1y or custom dates.",
+            )
 
     results = {}
     resolved_name = req.company_name
@@ -231,7 +240,7 @@ def fetch(req: FetchRequest):
             filename, _title = DATASETS[key]
             try:
                 xml, resolved, count, period = fetch_dataset_xml(
-                    req.tally_endpoint, req.company_name, key, req.date_range
+                    req.tally_endpoint, req.company_name, key, req.date_range, req.date_from, req.date_to
                 )
                 resolved_name = resolved or resolved_name
                 atomic_write_bytes(company_dir(resolved_name) / filename, xml)
