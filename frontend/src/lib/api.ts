@@ -2,10 +2,13 @@
 
 export type DatasetKey = 'ledger_master' | 'bank_statement_history' | 'purchase_history_ledger';
 
+export type DateRange = '1m' | '3m' | '6m' | '1y';
+
 export interface DatasetStatus {
   title: string;
   fetched_at: string | null;
   count: number | null;
+  period: { range: DateRange; from: string; to: string } | null;
   last_error: string | null;
   last_error_at: string | null;
 }
@@ -54,10 +57,15 @@ export const getStatus = (company: string) =>
   );
 
 /** Fetch the given datasets (default: all) from Tally, sequentially on the server. */
-export const fetchDatasets = (endpoint: string, company: string, datasets?: DatasetKey[]) =>
+export const fetchDatasets = (
+  endpoint: string,
+  company: string,
+  datasets: DatasetKey[] | undefined,
+  dateRange?: DateRange
+) =>
   request<FetchResult>(
     '/api/fetch',
-    post({ tally_endpoint: endpoint, company_name: company, datasets: datasets ?? null })
+    post({ tally_endpoint: endpoint, company_name: company, datasets: datasets ?? null, date_range: dateRange ?? null })
   );
 
 export async function downloadZip(company: string, datasets?: string[]): Promise<void> {
@@ -84,6 +92,5 @@ export async function getDatasetText(company: string, key: DatasetKey): Promise<
     const body = await res.json().catch(() => null);
     throw new Error(body?.detail || 'Could not load data');
   }
-  // Re-indent so it is readable even if the file on disk is compact.
-  return JSON.stringify(await res.json(), null, 2);
+  return res.text();
 }

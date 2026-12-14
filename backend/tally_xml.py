@@ -1,0 +1,136 @@
+"""
+tally_xml.py
+Fetch datasets from Tally and keep Tally's own XML (no JSON conversion).
+
+Each dataset is one XML file: a <TALLYDATA> wrapper holding the raw <ENVELOPE>
+response of every Tally request that dataset needs, e.g.
+
+    <TALLYDATA DATASET="ledger_master" COMPANY="..." FROMDATE="" TODATE="" ...>
+      <ENVELOPE>...groups...</ENVELOPE>
+      <ENVELOPE>...ledgers...</ENVELOPE>
+    </TALLYDATA>
+
+Responses are the parsed/sanitised trees from fetch_xml (Tally sometimes emits
+characters that are illegal in XML 1.0, so the raw bytes cannot always be kept
+verbatim).
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+
+from lxml import etree
+
+from tally_purchase_history import (
+    _build_collection_request,
+    fetch_xml,
+    resolve_company_name,
+)
+
+# Period choices offered in the UI -> number of months to go back.
+DATE_RANGES = {"1m": 1, "3m": 3, "6m": 6, "1y": 12}
+
+# Datasets whose Tally query is limited by a date range.
+DATED_DATASETS = {"bank_statement_history", "purchase_history_ledger"}
+
+_VOUCHER_FIELDS = {
+    "bank_statement_history": (
+        "Date, VoucherTypeName, Narration, "
+        "AllLedgerEntries.LedgerName, LedgerEntries.LedgerName, "
+        "AllLedgerEntries.IsDeemedPositive, LedgerEntries.IsDeemedPositive"
+    ),
+    "purchase_history_ledger": (
+        "Date, VoucherTypeName, VoucherNumber, PartyLedgerName, "
+        "AllLedgerEntries.LedgerName, LedgerEntries.LedgerName"
+    ),
+}
+_VOUCHER_FILTER = {
+    "bank_statement_history": '$VoucherTypeName = "Receipt" OR $VoucherTypeName = "Payment"',
+    "purchase_history_ledger": '$VoucherTypeName = "Purchase"',
+}
+
+
+def date_window(range_key: str, today: date | None = None) -> tuple[str, str]:
+    """(from, to) as ISO dates: first day of the month N months back -> first day of next month."""
+    months = DATE_RANGES[range_key]
+    today = today or date.today()
+    index = today.year * 12 + (today.month - 1) - months
+    start = date(index // 12, index % 12 + 1, 1)
+    nxt = today.year * 12 + today.month  # month index of the following month
+    end = date(nxt // 12, nxt % 12 + 1, 1)
+    return start.isoformat(), end.isoformat()
+
+
+def _tally_date(iso: str) -> str:
+    return datetime.strptime(iso, "%Y-%m-%d").strftime("%Y%m%d")
+
+
+def _collection(url: str, company: str, name: str, ctype: str, fields: str, **kw) -> etree._Element:
+    return fetch_xml(
+        url,
+        _build_collection_request(
+            request_id=name,
+            collection_name=name,
+            collection_type=ctype,
+            fetch_fields=fields,
+            company_name=company,
+            **kw,
+        ),
+    )
+
+
+def fetch_dataset_xml(
+    tally_url: str,
+    company_name: str,
+    key: str,
+    date_range: str | None = None,
+) -> tuple[bytes, str, int, dict]:
+    """
+    Fetch one dataset. Returns (xml_bytes, resolved_company, item_count, period)
+    where period is {"range", "from", "to"} (empty for undated datasets).
+    """
+    resolved = resolve_company_name(tally_url, company_name)
+    responses: list[etree._Element] = []
+    period: dict = {}
+
+    if key in DATED_DATASETS:
+        if date_range not in DATE_RANGES:
+            raise ValueError("Choose a date range: 1 month, 3 months, 6 months or 1 year.")
+        d_from, d_to = date_window(date_range)
+        period = {"range": date_range, "from": d_from, "to": d_to}
+
+    # NOTE: Tally handles one request at a time, so these stay sequential.
+    if key in ("ledger_master", "purchase_history_ledger"):
+        responses.append(_collection(tally_url, resolved, "GroupCollection", "Group", "Name, Parent"))
+        responses.append(_collection(tally_url, resolved, "LedgerCollection", "Ledger", "Name, Parent"))
+    if key in DATED_DATASETS:
+        responses.append(
+            _collection(
+                tally_url,
+                resolved,
+                "VoucherCollection",
+                "Voucher",
+                _VOUCHER_FIELDS[key],
+                from_date=_tally_date(period["from"]),
+                to_date=_tally_date(period["to"]),
+                filter_expr=_VOUCHER_FILTER[key],
+            )
+        )
+    if not responses:
+        raise ValueError(f"Unknown dataset: {key}")
+
+    wrapper = etree.Element(
+        "TALLYDATA",
+        DATASET=key,
+        COMPANY=resolved,
+        FROMDATE=period.get("from", ""),
+        TODATE=period.get("to", ""),
+        FETCHEDAT=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    )
+    for root in responses:
+        wrapper.append(root)
+
+    # ledger_master counts ledgers; the dated ones count vouchers.
+    count = len(wrapper.findall(".//VOUCHER" if key in DATED_DATASETS else ".//LEDGER"))
+    xml = etree.tostring(wrapper, pretty_print=True, xml_declaration=True, encoding="utf-8")
+    return xml, resolved, count, period

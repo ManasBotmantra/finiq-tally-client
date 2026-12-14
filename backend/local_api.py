@@ -28,9 +28,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ledger_master import fetch_companies, get_ledger_master_data
-from tally_bs_history import get_tally_bs_history_data
-from tally_purchase_history import get_supplier_posting_ledger_data
+from ledger_master import fetch_companies
+from tally_xml import DATE_RANGES, DATED_DATASETS, fetch_dataset_xml
 
 router = APIRouter(prefix="/api")
 
@@ -48,11 +47,11 @@ def app_dir() -> Path:
 # TALLY_CLIENT_HOME lets the packaged app keep data in a writable user folder.
 DATA_DIR = Path(os.environ.get("TALLY_CLIENT_HOME") or app_dir()) / "data"
 
-# The two datasets this client manages: key -> (file name, title)
+# The datasets this client manages: key -> (file name, title). Stored as Tally XML.
 DATASETS = {
-    "ledger_master": ("ledger_master.json", "Ledger Master"),
-    "bank_statement_history": ("bank_statement_history.json", "Bank Statement History"),
-    "purchase_history_ledger": ("purchase_history_ledger.json", "Purchase History Ledger"),
+    "ledger_master": ("ledger_master.xml", "Ledger Master"),
+    "bank_statement_history": ("bank_statement_history.xml", "Bank Statement History"),
+    "purchase_history_ledger": ("purchase_history_ledger.xml", "Purchase History Ledger"),
 }
 
 CANDIDATE_PORTS = (9000, 9001)
@@ -81,11 +80,15 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def atomic_write_json(path: Path, payload) -> None:
+def atomic_write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.write_bytes(data)
     os.replace(tmp, path)
+
+
+def atomic_write_json(path: Path, payload) -> None:
+    atomic_write_bytes(path, json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
 def read_meta(name: str) -> dict:
@@ -113,35 +116,11 @@ def dataset_status(name: str) -> dict:
             "title": title,
             "fetched_at": info.get("fetched_at") if exists else None,
             "count": info.get("count") if exists else None,
+            "period": info.get("period") if exists else None,
             "last_error": info.get("last_error"),
             "last_error_at": info.get("last_error_at"),
         }
     return out
-
-
-def count_items(key: str, payload) -> int:
-    """Rough size indicator shown on the card."""
-    if key == "bank_statement_history" and isinstance(payload, dict):
-        return len(payload)
-    if key == "purchase_history_ledger" and isinstance(payload, list):
-        return len(payload)  # number of suppliers
-    if key == "ledger_master":
-        total = 0
-
-        def walk(node):
-            nonlocal total
-            if isinstance(node, dict):
-                if isinstance(node.get("ledgers"), list):
-                    total += len(node["ledgers"])
-                for v in node.values():
-                    walk(v)
-            elif isinstance(node, list):
-                for v in node:
-                    walk(v)
-
-        walk(payload)
-        return total
-    return 0
 
 
 def probe_port(port: int) -> dict | None:
@@ -177,6 +156,8 @@ class FetchRequest(BaseModel):
     tally_endpoint: str
     company_name: str
     datasets: list[str] | None = None
+    # Required when a dated dataset is requested: "1m" | "3m" | "6m" | "1y".
+    date_range: str | None = None
 
 
 # --------------------------------------------------------------------------
@@ -237,28 +218,28 @@ def fetch(req: FetchRequest):
     if unknown:
         raise HTTPException(status_code=400, detail=f"Unknown dataset(s): {', '.join(unknown)}")
 
+    if any(k in DATED_DATASETS for k in keys) and req.date_range not in DATE_RANGES:
+        raise HTTPException(
+            status_code=400,
+            detail="Choose a date range: 1m, 3m, 6m or 1y.",
+        )
+
     results = {}
     resolved_name = req.company_name
     with _tally_lock:  # sequential, and only one Tally request at a time
         for key in keys:
             filename, _title = DATASETS[key]
             try:
-                if key == "ledger_master":
-                    payload, resolved = get_ledger_master_data(req.tally_endpoint, req.company_name)
-                elif key == "purchase_history_ledger":
-                    # Defaults: 'Sundry Creditors' group, last 2 years, no tax-ledger exclusions
-                    # (System Config is built in here, so there are no tax ledgers to exclude).
-                    payload, resolved = get_supplier_posting_ledger_data(
-                        req.tally_endpoint, req.company_name, "", {}, None, None
-                    )
-                else:
-                    payload, resolved = get_tally_bs_history_data(req.tally_endpoint, req.company_name)
+                xml, resolved, count, period = fetch_dataset_xml(
+                    req.tally_endpoint, req.company_name, key, req.date_range
+                )
                 resolved_name = resolved or resolved_name
-                atomic_write_json(company_dir(resolved_name) / filename, payload)
+                atomic_write_bytes(company_dir(resolved_name) / filename, xml)
                 meta = read_meta(resolved_name)
                 meta.setdefault("datasets", {})[key] = {
                     "fetched_at": now_iso(),
-                    "count": count_items(key, payload),
+                    "count": count,
+                    "period": period or None,
                     "last_error": None,
                     "last_error_at": None,
                 }
@@ -282,18 +263,18 @@ def fetch(req: FetchRequest):
 
 @router.get("/dataset")
 def get_dataset(company_name: str, key: str):
-    """Return one stored JSON (used for the 'view' action)."""
+    """Return one stored XML file (used for the 'view' action)."""
     if key not in DATASETS:
         raise HTTPException(status_code=400, detail="Unknown dataset")
     path = company_dir(company_name) / DATASETS[key][0]
     if not path.exists():
         raise HTTPException(status_code=404, detail="Not fetched yet")
-    return Response(content=path.read_bytes(), media_type="application/json")
+    return Response(content=path.read_bytes(), media_type="application/xml")
 
 
 @router.get("/export")
 def export_zip(company_name: str, datasets: str | None = None):
-    """Zip the fetched JSONs plus a manifest. Layout is provisional."""
+    """Zip the fetched XML files (no manifest)."""
     folder = company_dir(company_name)
     status_map = dataset_status(company_name)
     available = [k for k, v in status_map.items() if v["fetched_at"]]
@@ -306,25 +287,11 @@ def export_zip(company_name: str, datasets: str | None = None):
     if not available:
         raise HTTPException(status_code=404, detail="Nothing to export. Pick at least one dataset that has been fetched.")
 
-    manifest = {
-        "company_name": company_name,
-        "exported_at": now_iso(),
-        "files": {
-            DATASETS[k][0]: {
-                "title": DATASETS[k][1],
-                "fetched_at": status_map[k]["fetched_at"],
-                "count": status_map[k]["count"],
-            }
-            for k in available
-        },
-    }
-
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for k in available:
             filename = DATASETS[k][0]
             zf.write(folder / filename, arcname=filename)
-        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     zip_name = f"{company_slug(company_name)}-{stamp}.zip"

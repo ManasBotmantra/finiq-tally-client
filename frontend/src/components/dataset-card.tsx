@@ -53,6 +53,8 @@ interface Props {
   fetchedAt?: string | null;
   count?: number | null;
   countLabel?: string;
+  /** Date range the data was fetched for, e.g. "Last 3 months". */
+  period?: string;
   error?: string | null;
   /** Never shown as configured: amber with a "Not configured" badge (history cards). */
   amber?: boolean;
@@ -78,6 +80,7 @@ export default function DatasetCard({
   fetchedAt,
   count,
   countLabel,
+  period,
   error,
   amber,
   note,
@@ -118,18 +121,21 @@ export default function DatasetCard({
       <p className="mt-3 text-sm text-muted-foreground">
         {note ?? (fetchedAt ? `Last fetched ${formatDateTime(fetchedAt)}` : 'Never fetched')}
       </p>
+      {period && fetchedAt && <p className="mt-1 text-xs text-muted-foreground">{period}</p>}
       {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
-        <span
-          className={cn(
-            'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium',
-            s.badge
-          )}
-        >
-          {s.icon}
-          {s.label}
-        </span>
+        {state !== 'configured' && (
+          <span
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium',
+              s.badge
+            )}
+          >
+            {s.icon}
+            {s.label}
+          </span>
+        )}
         {onView && (
           <button onClick={onView} disabled={viewDisabled} className={cn(btn, 'ml-auto')}>
             <Eye className="size-3.5" />

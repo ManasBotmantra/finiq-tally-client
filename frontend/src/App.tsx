@@ -9,6 +9,7 @@ import {
   Clock,
 } from 'lucide-react';
 import ExportDialog from '@/components/export-dialog';
+import PeriodDialog from '@/components/period-dialog';
 import ViewDialog from '@/components/view-dialog';
 import TallyStatus from '@/components/tally-status';
 import CompanySelect from '@/components/company-select';
@@ -20,6 +21,7 @@ import {
   getDatasetText,
   getStatus,
   type DatasetKey,
+  type DateRange,
   type DatasetMap,
 } from '@/lib/api';
 import { cn, formatDateTime } from '@/lib/utils';
@@ -32,21 +34,29 @@ const ALL_KEYS: DatasetKey[] = ['ledger_master', 'bank_statement_history', 'purc
 // What each dataset card looks like.
 const CARD_META: Record<
   DatasetKey,
-  { icon: ReactNode; title: string; countLabel: string; amber?: boolean }
+  { icon: ReactNode; title: string; countLabel: string }
 > = {
   ledger_master: { icon: <BookOpen className="size-5" />, title: 'Ledger Master', countLabel: 'ledgers' },
   bank_statement_history: {
     icon: <History className="size-5" />,
     title: 'Bank Statement History',
-    countLabel: 'narrations',
-    amber: true,
+    countLabel: 'vouchers',
   },
   purchase_history_ledger: {
     icon: <History className="size-5" />,
     title: 'Purchase History Ledger',
-    countLabel: 'suppliers',
-    amber: true,
+    countLabel: 'vouchers',
   },
+};
+
+// Datasets limited by a date range: the user must pick the range before fetching.
+const DATED_KEYS: DatasetKey[] = ['bank_statement_history', 'purchase_history_ledger'];
+
+const RANGE_LABEL: Record<DateRange, string> = {
+  '1m': 'Last 1 month',
+  '3m': 'Last 3 months',
+  '6m': 'Last 6 months',
+  '1y': 'Last 1 year',
 };
 
 const LAST_COMPANY_KEY = 'tallyClient:lastCompany';
@@ -74,6 +84,8 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // A fetch waiting for the user to choose a date range.
+  const [pendingFetch, setPendingFetch] = useState<{ ep: string; name: string; keys: DatasetKey[] } | null>(null);
   const [viewing, setViewing] = useState<DatasetKey | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
@@ -93,11 +105,12 @@ export default function App() {
       .catch((e: Error) => setNotice(e.message));
   }, [company]);
 
-  const runFetch = useCallback(async (ep: string, name: string, keys: DatasetKey[] = ALL_KEYS) => {
+  const runFetch = useCallback(
+    async (ep: string, name: string, keys: DatasetKey[] = ALL_KEYS, range?: DateRange) => {
     setFetchingKeys(keys);
     setNotice(null);
     try {
-      const r = await fetchDatasets(ep, name, keys);
+      const r = await fetchDatasets(ep, name, keys, range);
       setDatasets(r.datasets);
       if (r.company_name !== name) setCompany(r.company_name);
     } catch (e) {
@@ -105,7 +118,16 @@ export default function App() {
     } finally {
       setFetchingKeys([]);
     }
-  }, []);
+  },
+  []);
+
+  // Every manual Refresh asks for a date range first.
+  const requestFetch = useCallback(
+    (ep: string, name: string, keys: DatasetKey[] = ALL_KEYS) => {
+      setPendingFetch({ ep, name, keys });
+    },
+    [runFetch]
+  );
 
   const selectCompany = useCallback(
     async (name: string, ep: string) => {
@@ -117,7 +139,8 @@ export default function App() {
       try {
         const st = await getStatus(name);
         setDatasets(st.datasets);
-        const missing = ALL_KEYS.filter((k) => !st.datasets[k]?.fetched_at);
+        // Date-based cards are never fetched automatically: they ask for a range on Refresh.
+        const missing = ALL_KEYS.filter((k) => !DATED_KEYS.includes(k) && !st.datasets[k]?.fetched_at);
         if (missing.length) await runFetch(ep, name, missing);
       } catch (e) {
         setNotice((e as Error).message);
@@ -210,8 +233,7 @@ export default function App() {
   const pageKeys = ALL_KEYS;
   // Cards on this page that have data (export uses everything fetched for the company).
   const fetchedCount = useMemo(
-    // Amber (history) cards are never counted as configured.
-    () => pageKeys.filter((k) => !CARD_META[k].amber && isFresh(k)).length,
+    () => pageKeys.filter((k) => isFresh(k)).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [datasets, pageKeys]
   );
@@ -375,11 +397,11 @@ export default function App() {
                   fetchedAt={d?.fetched_at}
                   count={d?.count}
                   countLabel={meta.countLabel}
+                  period={d?.period ? RANGE_LABEL[d.period.range] : undefined}
                   error={d?.last_error}
-                  amber={meta.amber}
                   onView={() => setViewing(key)}
                   viewDisabled={!d?.fetched_at}
-                  onRefresh={() => runFetch(endpoint, company, [key])}
+                  onRefresh={() => requestFetch(endpoint, company, [key])}
                   refreshing={fetchingKeys.includes(key)}
                   refreshDisabled={!company || fetching || refreshing}
                 />
@@ -388,6 +410,17 @@ export default function App() {
           </div>
         </main>
       </div>
+      {pendingFetch && (
+        <PeriodDialog
+          titles={pendingFetch.keys.map((k) => CARD_META[k].title)}
+          onClose={() => setPendingFetch(null)}
+          onConfirm={(range) => {
+            const p = pendingFetch;
+            setPendingFetch(null);
+            runFetch(p.ep, p.name, p.keys, range);
+          }}
+        />
+      )}
       {exportOpen && (
         <ExportDialog
           company={company}

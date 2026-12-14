@@ -71,7 +71,12 @@ export default function ExportDialog({ company, items, exporting, onExport, onCl
                     {on && <Check className="size-3.5" />}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium">{i.title}</span>
+                    <span className="flex items-center gap-2 text-sm font-medium">
+                      {i.title}
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground">
+                        XML
+                      </span>
+                    </span>
                     <span className="block text-xs text-muted-foreground">
                       {has
                         ? `${i.count ?? 0} ${i.countLabel} · fetched ${formatDateTime(i.fetchedAt)}`

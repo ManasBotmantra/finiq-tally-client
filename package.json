@@ -46,6 +46,10 @@
     },
     "portable": {
       "artifactName": "BM-Agents-${version}.exe"
-    }
+    },
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
+    ]
   }
 }
