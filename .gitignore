@@ -7,3 +7,5 @@ backend/data/
 backend/tally_bot.log
 build/
 release/
+
+.teams-webhook

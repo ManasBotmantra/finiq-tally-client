@@ -9,7 +9,8 @@
     "build": "npm --prefix frontend run build",
     "build:backend": "backend\\.venv\\Scripts\\python -m PyInstaller --noconfirm --onedir --name tally-backend --console --collect-submodules uvicorn --hidden-import main --hidden-import local_api --distpath build/py --workpath build/pywork --specpath build backend/server.py",
     "app": "electron .",
-    "dist": "npm version patch --no-git-tag-version && npm run build && npm run build:backend && electron-builder --win portable"
+    "dist": "npm version patch --no-git-tag-version && npm run build && npm run build:backend && electron-builder --win portable",
+    "postdist": "node scripts/notify-teams.js"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",
