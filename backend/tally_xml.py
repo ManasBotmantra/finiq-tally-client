@@ -2,6 +2,8 @@
 tally_xml.py
 Fetch datasets from Tally and keep Tally's own XML (no JSON conversion).
 
+Ledger Master also carries the stock masters (stock items, godowns, stock groups, units).
+
 Each dataset is one XML file: a <TALLYDATA> wrapper holding the raw <ENVELOPE>
 response of every Tally request that dataset needs, e.g.
 
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
+import requests
 from lxml import etree
 
 from tally_purchase_history import (
@@ -48,6 +51,45 @@ _VOUCHER_FILTER = {
     "bank_statement_history": '$VoucherTypeName = "Receipt" OR $VoucherTypeName = "Payment"',
     "purchase_history_ledger": '$VoucherTypeName = "Purchase"',
 }
+
+
+_ALL_COMPANIES_REQUEST = """
+<ENVELOPE>
+ <HEADER>
+  <VERSION>1</VERSION>
+  <TALLYREQUEST>Export</TALLYREQUEST>
+  <TYPE>Collection</TYPE>
+  <ID>List of Companies</ID>
+ </HEADER>
+ <BODY>
+  <DESC>
+   <STATICVARIABLES>
+    <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+   </STATICVARIABLES>
+  </DESC>
+ </BODY>
+</ENVELOPE>
+"""
+
+
+def list_all_companies(tally_url: str) -> list[str]:
+    """
+    Names of every company in Tally's data folder, open or not, via Tally's
+    built-in "List of Companies" collection. Best effort: returns [] if Tally
+    does not answer in the expected shape.
+    """
+    try:
+        response = requests.post(tally_url, data=_ALL_COMPANIES_REQUEST, timeout=30)
+        response.raise_for_status()
+        root = etree.fromstring(response.content, parser=etree.XMLParser(recover=True, huge_tree=True))
+    except Exception:  # noqa: BLE001
+        return []
+    names: set[str] = set()
+    for node in root.iter("COMPANY"):
+        name = (node.get("NAME") or node.findtext("NAME") or "").strip()
+        if name:
+            names.add(name)
+    return sorted(names, key=str.casefold)
 
 
 def date_window(range_key: str, today: date | None = None) -> tuple[str, str]:
@@ -103,7 +145,13 @@ def fetch_dataset_xml(
     Fetch one dataset. Returns (xml_bytes, resolved_company, item_count, period)
     where period is {"range", "from", "to"} (empty for undated datasets).
     """
-    resolved = resolve_company_name(tally_url, company_name)
+    try:
+        resolved = resolve_company_name(tally_url, company_name)
+    except ValueError:
+        raise ValueError(
+            f"'{company_name}' is not open in Tally. Open it in Tally and retry "
+            "(Tally can only export data from open companies)."
+        ) from None
     responses: list[etree._Element] = []
     period: dict = {}
 
@@ -120,6 +168,20 @@ def fetch_dataset_xml(
     if key in ("ledger_master", "purchase_history_ledger"):
         responses.append(_collection(tally_url, resolved, "GroupCollection", "Group", "Name, Parent"))
         responses.append(_collection(tally_url, resolved, "LedgerCollection", "Ledger", "Name, Parent"))
+    if key == "ledger_master":
+        # Stock master, so no separate Master.xml upload is needed.
+        responses.append(
+            _collection(
+                tally_url,
+                resolved,
+                "StockItemCollection",
+                "Stock Item",
+                "Name, Parent, BaseUnits, LanguageName.List, GSTDetails.List, VATDetails.List",
+            )
+        )
+        responses.append(_collection(tally_url, resolved, "GodownCollection", "Godown", "Name, Parent"))
+        responses.append(_collection(tally_url, resolved, "StockGroupCollection", "Stock Group", "Name, Parent"))
+        responses.append(_collection(tally_url, resolved, "UnitCollection", "Unit", "Name"))
     if key in DATED_DATASETS:
         responses.append(
             _collection(

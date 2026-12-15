@@ -29,7 +29,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ledger_master import fetch_companies
-from tally_xml import DATE_RANGES, DATED_DATASETS, fetch_dataset_xml, validate_custom_window
+from tally_xml import DATE_RANGES, DATED_DATASETS, fetch_dataset_xml, list_all_companies, validate_custom_window
 
 router = APIRouter(prefix="/api")
 
@@ -188,14 +188,20 @@ def connect(req: ConnectRequest):
             continue
         try:
             with _tally_lock:
-                companies = fetch_companies(endpoint)
+                opened = fetch_companies(endpoint)
+                known = list_all_companies(endpoint)
         except Exception as exc:  # noqa: BLE001
             logging.info("%s answered but is not Tally: %s", endpoint, exc)
             continue
+        # Open companies first (so the auto-selected first one is fetchable), then the rest.
+        open_keys = {c.casefold() for c in opened}
+        not_open = [c for c in known if c.casefold() not in open_keys]
+        companies = opened + not_open
         return {
             "connected": True,
             "tally_endpoint": endpoint,
             "companies": companies,
+            "not_open": not_open,
             "message": (
                 f"Connected to Tally at {endpoint}"
                 if companies

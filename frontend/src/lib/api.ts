@@ -26,6 +26,8 @@ export interface ConnectResult {
   connected: boolean;
   tally_endpoint: string;
   companies: string[];
+  /** Companies in Tally's data folder that are not open (cannot be fetched until opened). */
+  not_open?: string[];
   message: string;
 }
 

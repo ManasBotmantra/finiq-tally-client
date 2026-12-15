@@ -98,13 +98,13 @@ export default function DatasetCard({
         )}
       </p>
 
-      <p className="mt-3 text-sm text-muted-foreground">
-        {fetchedAt ? `Last fetched ${formatDateTime(fetchedAt)}` : 'Never fetched'}
-      </p>
+      {fetchedAt && (
+        <p className="mt-3 text-sm text-muted-foreground">Last fetched {formatDateTime(fetchedAt)}</p>
+      )}
       {period && fetchedAt && <p className="mt-1 text-xs text-muted-foreground">{period}</p>}
       {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
 
-      <div className="mt-5 flex flex-wrap items-center gap-2">
+      <div className="mt-auto flex flex-wrap items-center gap-2 pt-5">
         {state !== 'configured' && (
           <Badge variant="outline" className={cn('gap-1 rounded-full px-2.5 py-1 text-xs', s.badge)}>
             {s.icon}

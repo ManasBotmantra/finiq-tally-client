@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   BookOpen,
   Building2,
@@ -167,9 +167,12 @@ export default function App() {
     [runFetch]
   );
 
-  const handleConnect = async () => {
-    setConn({ state: 'connecting' });
-    setNotice(null);
+  const connectInternal = async (silent: boolean) => {
+    if (!silent) {
+      userDisconnected.current = false;
+      setConn({ state: 'connecting' });
+      setNotice(null);
+    }
     try {
       const r = await connectTally(host, port ? Number(port) : undefined);
       setConn({
@@ -178,16 +181,15 @@ export default function App() {
         companies: r.companies,
         message: r.message,
       });
-      const saved = localStorage.getItem(LAST_COMPANY_KEY);
-      // One company: select it. Several: reuse the last one if it is still open, else ask.
-      const pick =
-        r.companies.length === 1 ? r.companies[0] : r.companies.includes(saved ?? '') ? saved! : '';
-      if (pick) selectCompany(pick, r.tally_endpoint);
+      // One company: select it. Several: select the first one.
+      if (r.companies.length) selectCompany(r.companies[0], r.tally_endpoint);
       else setCompany('');
     } catch (e) {
       setConn({ state: 'error', message: (e as Error).message });
     }
   };
+
+  const handleConnect = () => connectInternal(false);
 
   // Refresh only re-reads the company list from Tally; it never touches the JSONs.
   const refreshCompanies = async () => {
@@ -201,13 +203,12 @@ export default function App() {
         companies: r.companies,
         message: r.message,
       });
-      const gone = !!company && !r.companies.includes(company);
-      if (r.companies.length === 1 && (gone || !company)) {
+      // Keep the current company while it is open; otherwise select the first one.
+      if (r.companies.length && (!company || !r.companies.includes(company))) {
         selectCompany(r.companies[0], r.tally_endpoint);
-      } else if (gone) {
+      } else if (!r.companies.length && company) {
         setCompany('');
         localStorage.removeItem(LAST_COMPANY_KEY);
-        setNotice(`"${company}" is no longer open in Tally. Pick another company.`);
       }
     } catch (e) {
       setConn({ state: 'error', message: (e as Error).message });
@@ -218,6 +219,7 @@ export default function App() {
 
   // Disconnect only drops the connection; fetched data stays on disk.
   const handleDisconnect = () => {
+    userDisconnected.current = true; // stop auto-connecting until the user connects again
     setConn({ state: 'idle' });
     setNotice(null);
   };
@@ -273,6 +275,44 @@ export default function App() {
       : [];
     return times.length ? times.sort().at(-1)! : null;
   }, [datasets, pageKeys]);
+
+  // Connect automatically when Tally is reachable, and keep the company list current
+  // while connected, so the user never has to press Connect or Refresh.
+  const userDisconnected = useRef(false);
+  const failures = useRef(0);
+  const tick = useRef<() => void>(() => {});
+  tick.current = async () => {
+    if (fetching || refreshing || conn.state === 'connecting') return;
+    if (conn.state !== 'connected') {
+      if (!userDisconnected.current) await connectInternal(true);
+      return;
+    }
+    try {
+      const r = await connectTally(host, port ? Number(port) : undefined);
+      failures.current = 0;
+      const same =
+        r.companies.length === conn.companies.length && r.companies.every((c, i) => c === conn.companies[i]);
+      if (same && company) return;
+      setConn({ state: 'connected', endpoint: r.tally_endpoint, companies: r.companies, message: r.message });
+      if (r.companies.length && (!company || !r.companies.includes(company))) {
+        selectCompany(r.companies[0], r.tally_endpoint);
+      } else if (!r.companies.length && company) {
+        setCompany('');
+        localStorage.removeItem(LAST_COMPANY_KEY);
+      }
+    } catch (e) {
+      // Tolerate one failed probe (Tally can be busy); two in a row means it is gone.
+      if (++failures.current >= 2) {
+        failures.current = 0;
+        setConn({ state: 'error', message: (e as Error).message });
+      }
+    }
+  };
+  useEffect(() => {
+    tick.current();
+    const id = setInterval(() => tick.current(), 5000);
+    return () => clearInterval(id);
+  }, []);
 
   const manualInputs = showManual && (
     <div className="mt-3 flex items-center justify-center gap-2 animate-in fade-in slide-in-from-top-1 duration-300">
@@ -398,7 +438,7 @@ export default function App() {
                 <h2 className="text-lg font-semibold">Select a company first</h2>
                 <p className="mt-1 max-w-md text-sm text-muted-foreground">
                   {conn.companies.length
-                    ? `${conn.companies.length} companies are open in Tally. Choose one to see and fetch its data.`
+                    ? `${conn.companies.length} companies found in Tally. Choose one to see and fetch its data.`
                     : 'No company is open in Tally. Open one in Tally, then click Refresh.'}
                 </p>
               </div>
