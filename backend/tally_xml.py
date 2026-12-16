@@ -19,7 +19,12 @@ verbatim).
 
 from __future__ import annotations
 
+import os
+import re
+import subprocess
+import time
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import requests
 from lxml import etree
@@ -90,6 +95,120 @@ def list_all_companies(tally_url: str) -> list[str]:
         if name:
             names.add(name)
     return sorted(names, key=str.casefold)
+
+
+_proc_dirs_cache: tuple[float, list[Path]] = (0.0, [])
+
+
+def _running_tally_data_dirs() -> list[Path]:
+    """Data folder(s) named in the tally.ini beside the running tally.exe (cached 60 s)."""
+    global _proc_dirs_cache
+    now = time.monotonic()
+    if now - _proc_dirs_cache[0] < 60:
+        return _proc_dirs_cache[1]
+    dirs: list[Path] = []
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "Get-Process | Where-Object { $_.ProcessName -like 'tally*' -and $_.Path } | "
+             "ForEach-Object { $_.Path }"],
+            capture_output=True, text=True, timeout=8,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+        for line in out.splitlines():
+            exe = Path(line.strip())
+            if exe.name.lower().startswith("tally") and exe.suffix.lower() == ".exe":
+                dirs += _data_dirs_from_ini(exe.parent / "tally.ini")
+    except Exception:  # noqa: BLE001
+        pass
+    _proc_dirs_cache = (now, dirs)
+    return dirs
+
+
+def _data_dirs_from_ini(ini: Path) -> list[Path]:
+    found: list[Path] = []
+    try:
+        for line in ini.read_text(encoding="utf-8", errors="ignore").splitlines():
+            key, _, value = line.partition("=")
+            if key.strip().lower() == "data" and value.strip():
+                found.append(Path(value.strip()))
+    except OSError:
+        pass
+    return found
+
+
+def _tally_data_dirs() -> list[Path]:
+    """Likely Tally data folders: TALLY_DATA_DIR, the running tally.exe's tally.ini, defaults."""
+    dirs: list[Path] = []
+    env = os.environ.get("TALLY_DATA_DIR")
+    if env:
+        dirs.append(Path(env))
+    dirs += _running_tally_data_dirs()
+    for root in (os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+        for product in ("TallyPrime", "Tally.ERP9", "TallyPrime Server", "Tally Prime"):
+            dirs += _data_dirs_from_ini(Path(root) / product / "tally.ini")
+    public = Path(os.environ.get("PUBLIC", r"C:\Users\Public"))
+    dirs += [public / "TallyPrime" / "data", public / "Tally.ERP9" / "Data", public / "Tally" / "Data"]
+    seen: set[str] = set()
+    return [d for d in dirs if not (str(d).casefold() in seen or seen.add(str(d).casefold()))]
+
+
+def scan_data_dir_companies() -> tuple[list[tuple[str, ...]], bool]:
+    """
+    Companies found in Tally's data folder on disk, open or not. Each company folder's
+    Company.1800 holds the name (and often a mailing name) as UTF-16 text, so every
+    folder yields a few candidate names, best guess first. Only meaningful when Tally
+    runs on this machine. Returns (candidates_per_company, permission_denied).
+    """
+    found: list[tuple[str, ...]] = []
+    seen: set[str] = set()
+    denied = False
+    for base in _tally_data_dirs():
+        try:
+            if not base.is_dir():
+                continue
+            for folder in base.iterdir():
+                f = folder / "Company.1800"
+                if not f.is_file():
+                    continue
+                text = f.read_bytes().decode("utf-16le", "ignore")
+                cands: list[str] = []
+                for m in re.finditer(r"[A-Za-z0-9][\w &.,'()\-/]{2,}", text, re.ASCII):
+                    c = m.group(0).strip()
+                    if c and c.casefold() not in {x.casefold() for x in cands}:
+                        cands.append(c)
+                    if len(cands) == 3:
+                        break
+                key = str(folder).casefold()
+                if cands and key not in seen:
+                    seen.add(key)
+                    found.append(tuple(cands))
+        except PermissionError:
+            denied = True
+        except OSError:
+            continue
+    return found, denied
+
+
+def merge_companies(opened: list[str], listed: list[str], scanned: list[tuple[str, ...]]) -> tuple[list[str], list[str]]:
+    """
+    (all companies, not-open companies): open ones first. A scanned folder is dropped
+    when any of its candidate names matches an open company, so a mailing name or a
+    differently stored name never shows up as a second, unopenable company.
+    """
+    open_keys = {c.casefold() for c in opened}
+    not_open: dict[str, str] = {}
+    for name in listed:
+        if name.casefold() not in open_keys:
+            not_open.setdefault(name.casefold(), name)
+    for cands in scanned:
+        keys = {c.casefold() for c in cands}
+        if keys & open_keys or keys & set(not_open):
+            continue
+        not_open[cands[0].casefold()] = cands[0]
+    rest = sorted(not_open.values(), key=str.casefold)
+    return opened + rest, rest
 
 
 def date_window(range_key: str, today: date | None = None) -> tuple[str, str]:

@@ -29,7 +29,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ledger_master import fetch_companies
-from tally_xml import DATE_RANGES, DATED_DATASETS, fetch_dataset_xml, list_all_companies, validate_custom_window
+from tally_xml import DATE_RANGES, DATED_DATASETS, fetch_dataset_xml, list_all_companies, merge_companies, scan_data_dir_companies, validate_custom_window
 
 router = APIRouter(prefix="/api")
 
@@ -189,21 +189,29 @@ def connect(req: ConnectRequest):
         try:
             with _tally_lock:
                 opened = fetch_companies(endpoint)
-                known = list_all_companies(endpoint)
+                listed = list_all_companies(endpoint)
         except Exception as exc:  # noqa: BLE001
             logging.info("%s answered but is not Tally: %s", endpoint, exc)
             continue
-        # Open companies first (so the auto-selected first one is fetchable), then the rest.
-        open_keys = {c.casefold() for c in opened}
-        not_open = [c for c in known if c.casefold() not in open_keys]
-        companies = opened + not_open
+        # Tally's own list only has open companies; on the same machine also read the
+        # rest from Tally's data folder. Open ones stay first so the auto-selected
+        # first company can actually be fetched.
+        scanned, denied = ([], False)
+        if host.lower() in ("localhost", "127.0.0.1", "::1"):
+            scanned, denied = scan_data_dir_companies()
+        companies, not_open = merge_companies(opened, listed, scanned)
+        note = (
+            " Could not read Tally's data folder (permission denied), so companies that are not open are not listed."
+            if denied
+            else ""
+        )
         return {
             "connected": True,
             "tally_endpoint": endpoint,
             "companies": companies,
             "not_open": not_open,
             "message": (
-                f"Connected to Tally at {endpoint}"
+                f"Connected to Tally at {endpoint}.{note}"
                 if companies
                 else "Connected to Tally, but no company is open. Open a company in Tally and reconnect."
             ),
